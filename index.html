@@ -1,0 +1,120 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>একতা বন্ধু সংঘ</title>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#f2f6f5;--card:#fff;--ink:#14302b;--brand:#0b5d51;--in:#157f3b;--out:#c02b2b;--bal:#1d55b8}
+*{box-sizing:border-box}body{margin:0;font-family:'Hind Siliguri',sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--brand);color:#fff;padding:12px 16px;display:flex;gap:10px;align-items:center}
+header b{font-size:1.3rem;flex:1}.logo{width:42px;height:42px;border-radius:50%;background:#f5c542;color:var(--brand);display:grid;place-items:center;font-weight:700;font-size:1.4rem}
+nav{display:flex;gap:6px;overflow-x:auto;padding:10px;background:var(--card)}
+main{max-width:960px;margin:auto;padding:12px}
+button,input,select,textarea{font:inherit;padding:10px;border-radius:8px;border:1px solid #bccdc9}
+button{background:var(--brand);color:#fff;border:0;cursor:pointer;white-space:nowrap}button.on{background:#f5c542;color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.box{background:var(--card);border-radius:12px;padding:12px;margin-bottom:10px}
+.box big{display:block;font-size:1.5rem;font-weight:700}.in{color:var(--in)}.out{color:var(--out)}.bal{color:var(--bal)}
+form{display:grid;gap:8px}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:.92rem}td,th{padding:7px;border-bottom:1px solid #dde7e4;text-align:left;white-space:nowrap}
+@media print{header button,nav,.noprint{display:none!important}}
+</style></head><body>
+<header><div class="logo">এ</div><b>একতা বন্ধু সংঘ</b><button id="auth">Gmail দিয়ে লগইন</button></header>
+<nav id="nav"></nav><main id="app"><div class="box">হিসাব দেখতে অনুমোদিত Gmail দিয়ে লগইন করুন।</div></main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,doc,getDoc,getDocs,collection,query,where,writeBatch,increment,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// ===== এই দুটি জায়গা বদলান =====
+const firebaseConfig={apiKey:"AIzaSyDk5Q4SqVsxdDiumCEWum8gn0Jfr2uFQ_o",authDomain:"ekotha-bondhu-songo.firebaseapp.com",projectId:"ekotha-bondhu-songo",appId:"1:370723151686:web:00f73b5d7957f891a20f47"};
+const PRESIDENT="sonjoydash540@gmail.com"; // সভাপতির Gmail (ছোট হাতের)
+
+const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb);
+const $=s=>document.querySelector(s);
+const T={deposit:"সঞ্চয় জমা",withdraw:"উত্তোলন",loan:"ঋণ প্রদান",repay:"ঋণ ফেরত",fine:"জরিমানা ধার্য",fine_paid:"জরিমানা আদায়",income:"অন্যান্য আয়",expense:"ব্যয়"};
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const tk=n=>"৳"+(n||0).toLocaleString("bn-BD");
+const today=()=>new Date().toLocaleDateString("en-CA");
+let me,members=[],tx=[],notices=[],audit=[],sum={},page="home",period="";
+const isAdmin=()=>me.role!=="member",isPres=()=>me.email===PRESIDENT;
+
+$("#auth").onclick=()=>auth.currentUser?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>alert("লগইন হয়নি: "+e.message));
+onAuthStateChanged(auth,async u=>{
+ $("#auth").textContent=u?"লগআউট":"Gmail দিয়ে লগইন";
+ if(!u){me=null;members=[];tx=[];$("#nav").innerHTML="";$("#app").innerHTML='<div class="box">হিসাব দেখতে অনুমোদিত Gmail দিয়ে লগইন করুন।</div>';return}
+ try{
+  const email=u.email.toLowerCase();let s=await getDoc(doc(db,"members",email));
+  if(!s.exists()&&email===PRESIDENT){me={email,role:"president"};await saveMember({email,name:"Sonjoy Dash",title:"সভাপতি",role:"president",active:true},1);s=await getDoc(doc(db,"members",email))}
+  if(!s.exists()||!s.data().active)throw 0;
+  me=s.data();await load();
+ }catch(e){console.error(e);$("#app").innerHTML='<div class="box out">আপনার অনুমতি নেই, অথবা সেটআপ সম্পূর্ণ হয়নি। অ্যাডমিনের সাথে যোগাযোগ করুন।</div>'}
+});
+
+const all=async q=>(await getDocs(q)).docs.map(d=>({id:d.id,...d.data()}));
+async function load(){
+ const own=c=>isAdmin()?collection(db,c):query(collection(db,c),where("email","==",me.email));
+ [tx,members,notices]=await Promise.all([all(own("tx")),isAdmin()?all(collection(db,"members")):Promise.resolve([me]),all(collection(db,"notices"))]);
+ sum=(await getDoc(doc(db,"public","summary"))).data()||{};
+ audit=isAdmin()?await all(collection(db,"audit")):[];
+ tx.sort((a,b)=>b.date.localeCompare(a.date));notices.sort((a,b)=>b.date.localeCompare(a.date));
+ render();
+}
+const log=(b,id,action,data)=>b.set(doc(db,"audit",id),{by:me.email,action,data:JSON.stringify(data),at:serverTimestamp()});
+const newId=()=>doc(collection(db,"audit")).id;
+async function saveMember(m,delta){
+ const b=writeBatch(db),id=newId();
+ b.set(doc(db,"members",m.email),{...m,auditId:id});
+ if(delta)b.set(doc(db,"public","summary"),{members:increment(delta)},{merge:true});
+ log(b,id,"সদস্য সংরক্ষণ",m);await b.commit();
+}
+function addTx(b,t,id=newId()){
+ b.set(doc(db,"tx",id),{...t,by:me.email});
+ b.set(doc(db,"public","summary"),{[t.type]:increment(t.amount)},{merge:true});
+ log(b,id,T[t.type],t);
+}
+const totals=list=>list.reduce((a,t)=>(a[t.type]=(a[t.type]||0)+t.amount,a),{});
+const calc=s=>{const g=k=>s[k]||0;return{save:g("deposit")-g("withdraw"),loan:g("loan"),repaid:g("repay"),due:g("loan")-g("repay"),inc:g("income")+g("fine_paid"),exp:g("expense"),fine:g("fine"),fineDue:g("fine")-g("fine_paid"),fund:g("deposit")-g("withdraw")-g("loan")+g("repay")+g("fine_paid")+g("income")-g("expense")}};
+const card=(l,v,c="bal")=>`<div class="box">${l}<big class="${c}">${v}</big></div>`;
+const table=(h,rows)=>`<div class="box scroll"><table><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr>${rows.map(r=>`<tr>${r.map(x=>`<td>${x}</td>`).join("")}</tr>`).join("")||`<tr><td>এখনো কিছু নেই</td></tr>`}</table></div>`;
+const nameOf=e=>e?(members.find(m=>m.email===e)?.name||e):"সংঘ";
+const txTable=list=>table(["তারিখ","সদস্য","ধরন","টাকা","বিবরণ"],list.map(t=>[t.date,esc(nameOf(t.email)),T[t.type],`<span class="${["withdraw","loan","expense","fine"].includes(t.type)?"out":"in"}">${tk(t.amount)}</span>`,esc(t.note)+(t.due?` (ফেরতের তারিখ ${t.due})`:"")]));
+const opts=()=>members.filter(m=>m.active).map(m=>`<option value="${esc(m.email)}">${esc(m.name)}</option>`).join("");
+
+const views={
+home(){const a=calc(sum),m=calc(totals(tx.filter(t=>t.email===me.email)));
+ return `<h3>সংঘের হিসাব</h3><div class="grid">${card("মোট সদস্য",(sum.members||0).toLocaleString("bn-BD"))}${card("মোট সঞ্চয়",tk(a.save),"in")}${card("মোট ঋণ",tk(a.loan),"out")}${card("বকেয়া ঋণ",tk(a.due),"out")}${card("মোট আয়",tk(a.inc),"in")}${card("মোট ব্যয়",tk(a.exp),"out")}${card("ফান্ড ব্যালেন্স",tk(a.fund))}</div>
+ <h3>আমার হিসাব (${esc(me.name)})</h3><div class="grid">${card("মোট জমা",tk(totals(tx.filter(t=>t.email===me.email)).deposit),"in")}${card("বর্তমান ব্যালেন্স",tk(m.save))}${card("ঋণ নিয়েছি",tk(m.loan),"out")}${card("পরিশোধ",tk(m.repaid),"in")}${card("ঋণ বাকি",tk(m.due),"out")}${card("মোট জরিমানা",tk(m.fine),"out")}${card("জরিমানা বাকি",tk(m.fineDue),"out")}</div>${txTable(tx.filter(t=>t.email===me.email))}`},
+entry(){return `<div class="box"><h3>লেনদেন যোগ করুন</h3><form id="fTx"><select name="type">${Object.entries(T).map(([k,v])=>`<option value="${k}">${v}</option>`)}</select><select name="email"><option value="">সংঘ (আয়/ব্যয়)</option>${opts()}</select><input name="amount" type="number" placeholder="টাকা (ভুল সংশোধনে মাইনাস দিন)" required><input name="date" type="date" value="${today()}" required><label>ঋণ পরিশোধের তারিখ (শুধু ঋণে)<input name="due" type="date"></label><input name="note" placeholder="বিবরণ"><button>সংরক্ষণ করুন</button></form></div>
+ <div class="box"><h3>সাপ্তাহিক জরিমানা (১০ টাকা)</h3><form id="fFine"><label>শেষ হওয়া সপ্তাহের প্রথম দিন<input name="start" type="date" required></label><button>যারা জমা দেয়নি তাদের জরিমানা দিন</button></form></div>`},
+members(){return `<div class="box"><h3>সদস্য যোগ বা পরিবর্তন</h3><form id="fMem"><input name="name" placeholder="নাম" required><input name="email" type="email" placeholder="Gmail" required><input name="phone" placeholder="ফোন"><input name="title" placeholder="পদবি (যেমন কোষাধ্যক্ষ)">${isPres()?'<select name="role"><option value="member">সদস্য</option><option value="admin">অ্যাডমিন</option></select>':""}<button>সংরক্ষণ করুন</button></form></div>`+table(["নাম","পদবি","Gmail","ফোন","ব্যালেন্স","ঋণ বাকি",""],members.map(m=>{const c=calc(totals(tx.filter(t=>t.email===m.email)));return[esc(m.name),esc(m.title),esc(m.email),esc(m.phone),tk(c.save),tk(c.due),m.role!=="president"&&(isPres()||m.role==="member")?`<button data-t="${esc(m.email)}">${m.active?"বাদ দিন":"ফিরিয়ে নিন"}</button>`:""]}))},
+report(){const l=tx.filter(t=>t.date.startsWith(period)),c=calc(totals(l));
+ return `<div class="box noprint"><label>মাস <input id="pm" type="month"></label> <label>বছর <input id="py" type="number" placeholder="2026"></label><p><button id="pdf">PDF ডাউনলোড</button> <button id="xl">Excel ডাউনলোড</button></p></div><h3>রিপোর্ট: ${esc(period||"সব সময়")}${isAdmin()?"":" (আমার হিসাব)"}</h3><div class="grid">${card("সঞ্চয়",tk(c.save),"in")}${card("ঋণ",tk(c.loan),"out")}${card("ঋণ ফেরত",tk(c.repaid),"in")}${card("আয়",tk(c.inc),"in")}${card("ব্যয়",tk(c.exp),"out")}${card("নিট ফান্ড পরিবর্তন",tk(c.fund))}</div>${txTable(l)}`},
+notice(){return (isAdmin()?`<div class="box"><form id="fNote"><input name="title" placeholder="শিরোনাম" required><textarea name="body" placeholder="নোটিশ" required></textarea><button>নোটিশ প্রকাশ করুন</button></form></div>`:"")+(notices.map(n=>`<div class="box"><b>${esc(n.title)}</b> <small>${n.date}</small><p>${esc(n.body)}</p></div>`).join("")||'<div class="box">কোনো নোটিশ নেই</div>')},
+audit(){return table(["সময়","কে","কাজ","বিস্তারিত"],audit.sort((a,b)=>b.at?.seconds-a.at?.seconds).map(a=>[a.at?.toDate().toLocaleString("bn-BD")||"",esc(nameOf(a.by)),esc(a.action),esc(a.data)]))}
+};
+const menu={home:"ড্যাশবোর্ড",entry:"লেনদেন",members:"সদস্য",report:"রিপোর্ট",notice:"নোটিশ",audit:"অডিট"};
+function render(){
+ $("#nav").innerHTML=Object.entries(menu).filter(([k])=>isAdmin()||!["entry","members","audit"].includes(k)).map(([k,v])=>`<button class="${k===page?"on":""}" data-p="${k}">${v}</button>`).join("");
+ $("#app").innerHTML=views[page]();
+}
+async function run(fn){try{await fn();await load();alert("সম্পন্ন হয়েছে")}catch(e){console.error(e);alert("হয়নি: "+e.message)}}
+$("#nav").onclick=e=>{if(e.target.dataset.p){page=e.target.dataset.p;render()}};
+$("#app").onchange=e=>{if(["pm","py"].includes(e.target.id)){period=e.target.value;render()}};
+$("#app").onclick=e=>{const d=e.target.dataset.t;
+ if(d&&confirm("নিশ্চিত?")){const {id,auditId,...m}=members.find(x=>x.email===d);run(()=>saveMember({...m,active:!m.active},m.active?-1:1))}
+ if(e.target.id==="pdf")print();
+ if(e.target.id==="xl"){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(tx.filter(t=>t.date.startsWith(period)).map(t=>({তারিখ:t.date,সদস্য:nameOf(t.email),ধরন:T[t.type],টাকা:t.amount,বিবরণ:t.note}))),"রিপোর্ট");XLSX.writeFile(wb,`ekota-${period||"all"}.xlsx`)}
+};
+$("#app").onsubmit=e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f)),btn=f.querySelector("button");btn.disabled=true;
+ run(async()=>{
+  if(f.id==="fTx"){v.amount=Number(v.amount);if(!v.amount)throw Error("টাকার পরিমাণ দিন");if(["income","expense"].includes(v.type))v.email="";else if(!v.email)throw Error("সদস্য বাছাই করুন");const b=writeBatch(db);addTx(b,v);await b.commit()}
+  if(f.id==="fMem"){v.email=v.email.trim().toLowerCase();const old=members.find(m=>m.email===v.email);
+   if(old&&old.role!=="member"&&!isPres())throw Error("অ্যাডমিনের তথ্য শুধু সভাপতি বদলাতে পারবেন");
+   const role=v.email===PRESIDENT?"president":v.role||old?.role||"member";
+   await saveMember({...v,role,active:old?old.active:true},old?0:1)}
+  if(f.id==="fFine"){const end=new Date(v.start+"T00:00:00");end.setDate(end.getDate()+6);const last=end.toLocaleDateString("en-CA");if(last>=today())throw Error("সপ্তাহটি এখনো শেষ হয়নি");
+   for(const m of members.filter(m=>m.active)){const id=`fine_${v.start}_${m.email}`;
+    const paid=tx.filter(t=>t.email===m.email&&t.type==="deposit"&&t.date>=v.start&&t.date<=last).reduce((a,t)=>a+t.amount,0);
+    if(paid>=50||tx.some(t=>t.type==="fine"&&t.email===m.email&&t.week&&Math.abs(new Date(t.week)-new Date(v.start))<7*864e5))continue;
+    const b=writeBatch(db);addTx(b,{type:"fine",email:m.email,amount:10,date:today(),week:v.start,note:"সাপ্তাহিক জমা দেয়নি: "+v.start},id);await b.commit()}}
+  if(f.id==="fNote"){const b=writeBatch(db),id=newId();b.set(doc(db,"notices",id),{...v,date:today()});log(b,id,"নোটিশ",v);await b.commit()}
+ }).finally(()=>btn.disabled=false)};
+</script></body></html>
